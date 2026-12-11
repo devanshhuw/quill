@@ -14,7 +14,7 @@
     <title>BooknQuill · Private pages, notes, to-dos &amp; reminders</title>
     <meta
       name="description"
-      content="BooknQuill is a calm, private workspace for pages, notes, to-dos and reminders. Everything stays on your device, and you can share with a 6-digit code."
+      content="BooknQuill is a calm, private workspace for pages, notes, to-dos and reminders. Everything stays on your device, and you can share with a code."
     />
     <meta name="theme-color" content="#0000FF" />
     <meta name="color-scheme" content="light dark" />
@@ -3675,6 +3675,13 @@
         flex: none;
         padding: 0 20px;
       }
+      .shc b {
+        font-size: 15px;
+        letter-spacing: 0.04em;
+      }
+      .shj .in {
+        letter-spacing: 0.12em;
+      }
     </style>
   </head>
   <body>
@@ -3705,7 +3712,7 @@
        *   3. Screens: Home, Pages, Notes, To-dos, Drive, Insights, Trash
        *   4. Export: Word, PDF, Markdown, Google Docs
        *   5. Settings, search, modals and the click handler
-       *   6. Sharing with 6-digit codes (encrypted) and live sync
+       *   6. Sharing with codes (encrypted) and live sync
        *   7. Reminders and keyboard shortcuts
        */
       /** Shorthand for document.querySelector. */
@@ -3713,13 +3720,27 @@
         makeId = () => Math.random().toString(36).slice(2, 9),
         STORAGE_KEY = "notebook.v1";
       /** The single source of truth: pages, notes, settings, reminders and share data all live in this object. saveState() writes it to localStorage. */
-      let state;
+      let state,
+        savedText = null;
       try {
-        state = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        savedText = localStorage.getItem(STORAGE_KEY);
+        state = JSON.parse(savedText);
       } catch (e) {}
-      state = state || {};
-      state.pages = state.pages || [];
-      state.notes = state.notes || [];
+      const hadSave = !!state && Array.isArray(state.pages),
+        damaged = !!savedText && !hadSave;
+      // keep an unreadable save, because the next save would overwrite it
+      if (damaged)
+        try {
+          localStorage.setItem(STORAGE_KEY + ".damaged", savedText);
+        } catch (e) {}
+      state = hadSave ? state : {};
+      const loadedAt = state.savedAt || 0;
+      state.pages = (state.pages || []).filter((p) => p && p.id);
+      state.pages.forEach((p) => {
+        p.blocks = Array.isArray(p.blocks) ? p.blocks.filter(Boolean) : [];
+        if (!p.blocks.length) p.blocks.push({ id: p.id + "0", t: "p", x: "", c: 0 });
+      });
+      state.notes = (state.notes || []).filter((n) => n && typeof n.x === "string");
       state.fav = state.fav || [];
       state.code = state.code || [];
       state.p = state.p || {};
@@ -3737,17 +3758,163 @@
       if (state.set.theme !== "dark") state.set.theme = "light";
       // Clean anything saved earlier, for example from a share code
       state.pages.forEach((p) => (p.blocks || []).forEach((b) => (b.x = sanitizeBlock(b.t, b.x))));
-      /** Persist the workspace to localStorage. Tells the user if browser storage is full. */
+      /* ===== Saving: one editing tab, a second copy and earlier versions in IndexedDB ===== */
+      const TAB_ID = String(Date.now());
+      let claimed = false,
+        backupDb,
+        backupReady = false,
+        backupTimer = 0,
+        lastVersion = 0;
+      try {
+        localStorage.setItem(STORAGE_KEY + ".tab", TAB_ID);
+        claimed = true;
+      } catch (e) {}
+      /** False once a newer tab has opened, so this one can't overwrite its work. */
+      const ownsData = () => !claimed || (localStorage.getItem(STORAGE_KEY + ".tab") || TAB_ID) === TAB_ID;
+      function showStaleTab() {
+        if (qs("#stale")) return;
+        if (document.activeElement) document.activeElement.blur();
+        const el = document.createElement("div");
+        el.id = "stale";
+        el.className = "ov";
+        el.style.zIndex = 200;
+        el.innerHTML =
+          '<div class="md sm"><div class="sp2" style="padding:24px"><b>Open in another tab</b><p>Only one tab can edit at a time, so nothing gets overwritten.</p><button class="btn k">Use this tab</button></div></div>';
+        el.querySelector("button").onclick = () => location.reload();
+        document.body.append(el);
+      }
       const saveState = () => {
+        if (!ownsData()) return showStaleTab();
+        state.savedAt = Date.now();
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) {
-          toast("Storage is full. Export your notes from Settings.");
+          toast("Browser storage is full. Download a backup in Settings → Export.");
         }
+        if (!backupTimer) backupTimer = setTimeout(writeBackup, 800);
         try {
           refreshNav();
         } catch (e) {}
       };
+      function backupStore(mode, fn) {
+        backupDb =
+          backupDb ||
+          new Promise((ok, no) => {
+            const r = indexedDB.open("quill-backup", 1);
+            r.onupgradeneeded = () => r.result.createObjectStore("b");
+            r.onsuccess = () => ok(r.result);
+            r.onerror = () => no(r.error);
+          });
+        return backupDb.then(
+          (db) =>
+            new Promise((ok, no) => {
+              const tx = db.transaction("b", mode),
+                req = fn(tx.objectStore("b"));
+              tx.oncomplete = () => ok(req && req.result);
+              tx.onerror = tx.onabort = () => no(tx.error);
+            }),
+        );
+      }
+      function writeBackup() {
+        clearTimeout(backupTimer);
+        backupTimer = 0;
+        if (!backupReady || !ownsData()) return;
+        const data = JSON.stringify(state);
+        // an earlier version every 10 minutes of work, newest 15 kept
+        let version = 0;
+        if (Date.now() - lastVersion > 600000 && state.pages.length + state.notes.length)
+          version = lastVersion = Date.now();
+        backupStore("readwrite", (store) => {
+          store.put(data, "latest");
+          if (!version) return;
+          store.put(data, "v" + version);
+          store.getAllKeys().onsuccess = (e) =>
+            e.target.result
+              .filter((k) => k[0] === "v")
+              .slice(0, -15)
+              .forEach((k) => store.delete(k));
+        }).catch(() => {});
+      }
+      /** On start: use the second copy if the main save is missing, damaged or older. */
+      async function recoverSave() {
+        let restored = false;
+        try {
+          const copy = JSON.parse(await backupStore("readonly", (s) => s.get("latest")));
+          if (copy && Array.isArray(copy.pages) && (!hadSave || (copy.savedAt || 0) > loadedAt)) {
+            state = copy;
+            restored = true;
+            saveState();
+            render();
+            toast("Restored your work from the safety copy.");
+          }
+        } catch (e) {}
+        if (damaged && !restored) toast("Your saved data couldn’t be read. The original was kept.");
+        backupReady = true;
+        writeBackup();
+      }
+      /** Add what a backup has and this workspace lacks. Nothing current is replaced or removed. */
+      function restoreFrom(copy) {
+        if (!copy || !Array.isArray(copy.pages)) throw new Error("not a backup");
+        const ok = (id) => /^[\w-]{1,40}$/.test(id),
+          types = ["p", "h1", "h2", "h3", "b", "n", "todo", "q", "c", "k", "hr", "img", "tbl", "chart"];
+        let count = 0;
+        copy.pages.forEach((p) => {
+          if (!p || !ok(p.id) || !Array.isArray(p.blocks)) return;
+          const blocks = p.blocks
+              .filter((b) => b && ok(b.id) && types.includes(b.t))
+              .map((b) => ({ ...b, x: sanitizeBlock(b.t, b.x) })),
+            now = getPage(p.id);
+          if (now && now.title === p.title && JSON.stringify(now.blocks) === JSON.stringify(blocks)) {
+            if (now.del && !p.del) {
+              now.del = 0;
+              count++;
+            }
+            return;
+          }
+          const page = { ...p, blocks, lv: undefined };
+          if (now) Object.assign(page, { id: makeId(), title: (p.title || "Untitled") + " (restored)", del: 0 });
+          state.pages.push(page);
+          count++;
+        });
+        (copy.notes || []).forEach((n) => {
+          if (!n || !ok(n.id) || typeof n.x !== "string" || state.notes.some((m) => m.x === n.x)) return;
+          state.notes.push({ ...n, id: state.notes.some((m) => m.id === n.id) ? makeId() : n.id });
+          count++;
+        });
+        (copy.share?.out || []).forEach((e) => {
+          if (isValidShareCode(e.code) && e.ids && !state.share.out.some((x) => x.code === e.code))
+            state.share.out.push(e);
+        });
+        (copy.rem || []).forEach((r) => {
+          if (!r || !ok(r.id) || state.rem.some((x) => x.id === r.id)) return;
+          const rep = ["daily", "weekly"].includes(r.rep) ? r.rep : "";
+          state.rem.push({ id: r.id, t: String(r.t), at: +r.at || 0, rep, fired: r.fired ? 1 : 0 });
+        });
+        (copy.fav || []).forEach((id) => ok(id) && !state.fav.includes(id) && state.fav.push(id));
+        saveState();
+        closeOv();
+        render();
+        toast(count ? "Restored " + count + " item(s)." : "Everything in that backup is already here.");
+      }
+      function fillVersions() {
+        backupStore("readonly", (s) => s.getAllKeys()).then((keys) => {
+          const el = qs("#bkv");
+          if (!el) return;
+          el.innerHTML =
+            keys
+              .filter((k) => k[0] === "v")
+              .reverse()
+              .slice(0, 8)
+              .map((k) =>
+                settingsRowHtml(
+                  new Date(+k.slice(1)).toLocaleString(),
+                  "",
+                  `<button class="btn" data-a="bkver" data-id="${k}">Restore</button>`,
+                ),
+              )
+              .join("") || settingsRowHtml("None yet", "Versions are saved as you work.", "");
+        });
+      }
       /** Which screen is open, for example { v: "home" } or { v: "page", id }. */
       let currentView = {
           v: "home",
@@ -4174,7 +4341,7 @@
       }
       function pageEditorHtml(p) {
         const f = state.fav.includes(p.id);
-        return `<div class="ed"><div class="eh"><button class="bk" data-a="go" data-v="pages">${icon("back", 18)}Pages</button><span class="sp"></span><button class="ib" data-a="flag" data-k="p" data-id="${p.id}" title="${f ? "Unpin" : "Pin"}" aria-label="Pin" style="${f ? "color:var(--bar)" : ""}">${icon("flag")}</button><button class="ib" data-a="shrpg" data-id="${p.id}" title="Share this page with a 6-digit code" aria-label="Share this page">${icon("share")}</button><button class="ib" data-a="expp" title="Export" aria-label="Export">${icon("download")}</button><button class="ib" data-a="del" data-k="p" data-id="${p.id}" title="Move to trash" aria-label="Delete">${icon("trash")}</button></div><h1 class="ttl" id="ttl" contenteditable="true" data-p="Untitled" spellcheck="false">${escapeHtml(p.title)}</h1><div id="ed">${p.blocks.map(blockHtml).join("")}</div><div class="hint">${countWords(p.title) + p.blocks.reduce((a, b) => a + blockWordCount(b), 0)} words</div></div>`;
+        return `<div class="ed"><div class="eh"><button class="bk" data-a="go" data-v="pages">${icon("back", 18)}Pages</button><span class="sp"></span><button class="ib" data-a="flag" data-k="p" data-id="${p.id}" title="${f ? "Unpin" : "Pin"}" aria-label="Pin" style="${f ? "color:var(--bar)" : ""}">${icon("flag")}</button><button class="ib" data-a="shrpg" data-id="${p.id}" title="Share this page with a code" aria-label="Share this page">${icon("share")}</button><button class="ib" data-a="expp" title="Export" aria-label="Export">${icon("download")}</button><button class="ib" data-a="del" data-k="p" data-id="${p.id}" title="Move to trash" aria-label="Delete">${icon("trash")}</button></div><h1 class="ttl" id="ttl" contenteditable="true" data-p="Untitled" spellcheck="false">${escapeHtml(p.title)}</h1><div id="ed">${p.blocks.map(blockHtml).join("")}</div><div class="hint">${countWords(p.title) + p.blocks.reduce((a, b) => a + blockWordCount(b), 0)} words</div></div>`;
       }
       function renumberListBlocks() {
         let n = 0;
@@ -4431,7 +4598,7 @@
           nv = (v, i, l, b) =>
             `<button class="nv ${currentView.v === v || (v === "pages" && currentView.v === "page") ? "on" : ""}" data-a="go" data-v="${v}">${icon(i)}${l}${b ? `<span class="nw">${b}</span>` : ""}</button>`;
         qs("#app").innerHTML =
-          `<header class="top"><button class="ib" data-a="tog" aria-label="Toggle sidebar">${icon("panel")}</button><div class="crumb">${crumbHTML()}</div><span class="sp"></span><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></header><div class="bd"><aside class="sb"><div class="nws"><button class="tlogo" data-a="go" data-v="home" aria-label="BooknQuill home"><span class="lgm"><img src="${LOGO_DATA_URI}" alt=""></span><span class="wm">Book<i>n</i>Quill</span></button><span class="nwi"><button class="ib" data-a="tog" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("panel")}</button></span></div><div class="wsp"><span class="wsn">Workspace<b>${escapeHtml(state.p.name || "My workspace")}</b></span><span class="nwi"><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></span></div><div class="hrl"></div><div class="sl">Workspace</div>${nv("home", "home", "Home")}${nv("pages", "pages", "Pages", state.pages.filter((p) => !p.del).length || "")}${nv("notes", "notes", "Notes", state.notes.length || "")}${nv("todos", "todo", "To-dos", od || "")}${nv("drive", "drive", "Drive")}<button class="nv" data-a="share" title="Share or join with a 6-digit code">${icon("share")}Share</button>${nv("insights", "insights", "Insights")}${sidebarPagesHtml()}<span class="gap"></span><div class="sbb tls"><button class="nv" data-a="search">${icon("search")}Search</button>${nv("trash", "trash", "Trash")}<button class="nv" data-a="bell">${icon("bell")}Reminders</button><button class="nv" data-a="expall">${icon("download")}Export all</button><button class="nv" data-a="set" data-t="shortcuts">${icon("keyboard")}Shortcuts</button><button class="nv" data-a="set">${icon("gear")}Settings</button><button class="nv" data-a="help">${icon("help")}Help</button></div><div class="sbn"><i>${icon("lock", 14)}</i><b>Private, on this device</b>Saved in this browser. Nothing is uploaded unless you create a share code — and even then only encrypted data.</div><div class="tzr"><span>Timezone</span><span>${Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div><button class="sbg" data-a="np">New page</button></aside><div class="pw"><div id="tabs"></div><main class="pn" id="pn"></main></div></div><div class="scrim" data-a="tog"></div>`;
+          `<header class="top"><button class="ib" data-a="tog" aria-label="Toggle sidebar">${icon("panel")}</button><div class="crumb">${crumbHTML()}</div><span class="sp"></span><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></header><div class="bd"><aside class="sb"><div class="nws"><button class="tlogo" data-a="go" data-v="home" aria-label="BooknQuill home"><span class="lgm"><img src="${LOGO_DATA_URI}" alt=""></span><span class="wm">Book<i>n</i>Quill</span></button><span class="nwi"><button class="ib" data-a="tog" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("panel")}</button></span></div><div class="wsp"><span class="wsn">Workspace<b>${escapeHtml(state.p.name || "My workspace")}</b></span><span class="nwi"><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></span></div><div class="hrl"></div><div class="sl">Workspace</div>${nv("home", "home", "Home")}${nv("pages", "pages", "Pages", state.pages.filter((p) => !p.del).length || "")}${nv("notes", "notes", "Notes", state.notes.length || "")}${nv("todos", "todo", "To-dos", od || "")}${nv("drive", "drive", "Drive")}<button class="nv" data-a="share" title="Share or join with a code">${icon("share")}Share</button>${nv("insights", "insights", "Insights")}${sidebarPagesHtml()}<span class="gap"></span><div class="sbb tls"><button class="nv" data-a="search">${icon("search")}Search</button>${nv("trash", "trash", "Trash")}<button class="nv" data-a="bell">${icon("bell")}Reminders</button><button class="nv" data-a="expall">${icon("download")}Export all</button><button class="nv" data-a="set" data-t="shortcuts">${icon("keyboard")}Shortcuts</button><button class="nv" data-a="set">${icon("gear")}Settings</button><button class="nv" data-a="help">${icon("help")}Help</button></div><div class="sbn"><i>${icon("lock", 14)}</i><b>Private, on this device</b>Saved in this browser. Nothing is uploaded unless you create a share code — and even then only encrypted data.</div><div class="tzr"><span>Timezone</span><span>${Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div><button class="sbg" data-a="np">New page</button></aside><div class="pw"><div id="tabs"></div><main class="pn" id="pn"></main></div></div><div class="scrim" data-a="tog"></div>`;
         renderMainView();
       }
       /* export */
@@ -4831,9 +4998,18 @@
         };
         document.body.append(f);
       }
+      // fingerprints of the two libraries, so a tampered copy is refused
+      const LIB_HASH = {
+        "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js":
+          "sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==",
+        "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js":
+          "sha512-qZvrmS2ekKPF2mSznTQsxqPgnpkI4DNTlrdUmTzrDgektczlKNRRhy5X5AAOnx5S09ydFYWWNSfcEqDTTHgtNA==",
+      };
       const loadScript = (u) =>
         new Promise((ok, no) => {
           const e = document.createElement("script");
+          e.integrity = LIB_HASH[u] || "";
+          e.crossOrigin = "anonymous";
           e.src = u;
           e.onload = ok;
           e.onerror = () => no(new Error("load"));
@@ -5798,7 +5974,7 @@
         if (/^image\//.test(ty) || e === "svg") kind = "img";
         else if (/^video\//.test(ty)) kind = "vid";
         else if (/^audio\//.test(ty)) kind = "aud";
-        else if (ty === "application/pdf" || e === "pdf") kind = "pdf";
+        else if (ty === "application/pdf") kind = "pdf";
         else kind = (await looksLikeText(f)) ? "txt" : "bin";
         if (kind === "txt" && u.text == null) {
           try {
@@ -5837,7 +6013,7 @@
         } else
           body = `<div class="vinfo"><b>No preview for this file type</b><span>Browsers can’t display .${escapeHtml(e || "this")} files. Open it with the app that made it.</span><span>${humanSize(f.size)}${f.lastModified ? " · modified " + new Date(f.lastModified).toLocaleDateString() : ""}</span></div>`;
         if (qs("#vwp") !== el || openFileTabs[currentView.fi] !== u) return;
-        el.innerHTML = `<div class="vh"><div class="vm"><b>${escapeHtml(f.name)}</b><small>${humanSize(f.size)}${f.type ? " · " + escapeHtml(f.type) : ""}${u.trunc ? " · showing the first 400 KB" : ""}</small></div><span class="sp"></span>${kind === "txt" && isH ? `<button class="btn" data-a="vsrc">${u.src ? "Preview" : "Source"}</button>` : ""}<button class="btn" data-a="vdl">Download</button>${kind !== "txt" && kind !== "bin" ? '<button class="btn" data-a="vopen">Open in new window</button>' : ""}</div><div class="vb">${body}</div>`;
+        el.innerHTML = `<div class="vh"><div class="vm"><b>${escapeHtml(f.name)}</b><small>${humanSize(f.size)}${f.type ? " · " + escapeHtml(f.type) : ""}${u.trunc ? " · showing the first 400 KB" : ""}</small></div><span class="sp"></span>${kind === "txt" && isH ? `<button class="btn" data-a="vsrc">${u.src ? "Preview" : "Source"}</button>` : ""}<button class="btn" data-a="vdl">Download</button>${/^(image\/(png|jpe?g|gif|webp|bmp)|video\/|audio\/|application\/pdf)/.test(ty) ? '<button class="btn" data-a="vopen">Open in new window</button>' : ""}</div><div class="vb">${body}</div>`;
       }
       /* home extras */
       const WRITING_PROMPTS = [
@@ -6313,21 +6489,28 @@
             "</div>"
           );
         }
-        if (settingsTab === "export")
+        if (settingsTab === "export") {
+          setTimeout(fillVersions);
           return (
             '<h2>Export</h2><div class="gr">' +
             settingsRowHtml(
-              "Everything",
-              "Pages and notes as one JSON file.",
-              '<button class="btn" data-a="expall">Export</button>',
+              "Backup",
+              "Everything, including share codes. Keep the file private.",
+              '<button class="btn" data-a="expall">Download</button>',
+            ) +
+            settingsRowHtml(
+              "Restore",
+              "Brings back anything missing. Nothing is overwritten.",
+              '<button class="btn" data-a="bkup">Choose file</button>',
             ) +
             settingsRowHtml(
               "Notes",
               "All quick notes as a text file.",
               '<button class="btn" data-a="expn">Export</button>',
             ) +
-            "</div>"
+            '</div><p class="shn" style="margin:20px 0 8px">Earlier versions on this device</p><div class="gr" id="bkv"></div>'
           );
+        }
         return (
           '<h2>Data and Privacy</h2><div class="gr">' +
           settingsRowHtml(
@@ -6651,7 +6834,7 @@
           files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/")),
           page = currentView.v === "page" && getPage(currentView.id);
         // Word and Excel also copy a picture of the text, so real text wins over an image
-        if (page && files.length && !qs("#ov") && (!text.trim() || files.some((f) => f.name === text.trim()))) {
+        if (page && ownsData() && files.length && !qs("#ov") && (!text.trim() || files.some((f) => f.name === text.trim()))) {
           e.preventDefault();
           const block = inEditor && t.closest(".bl");
           pasteImages(page, files, t.id === "ttl" ? null : block ? block.dataset.id : undefined);
@@ -6861,7 +7044,7 @@
             break;
           case "help":
             toast(
-              "Type / for blocks. Ctrl K searches. Drop files to save them to Drive. Use Share in the sidebar to publish notes with a 6-digit code.",
+              "Type / for blocks. Ctrl K searches. Drop files to save them to Drive. Use Share in the sidebar to publish notes with a code.",
             );
             break;
           case "copy": {
@@ -6939,18 +7122,27 @@
             break;
           case "expall":
             downloadFile(
-              "booknquill-export.json",
-              JSON.stringify(
-                {
-                  pages: state.pages,
-                  notes: state.notes,
-                  fav: state.fav,
-                },
-                null,
-                2,
-              ),
+              "booknquill-backup-" + new Date().toISOString().slice(0, 10) + ".json",
+              JSON.stringify(state),
               "application/json",
             );
+            break;
+          case "bkup": {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.accept = ".json,application/json";
+            input.onchange = async () => {
+              try {
+                restoreFrom(JSON.parse(await input.files[0].text()));
+              } catch (e) {
+                toast("That isn’t a BooknQuill backup file.");
+              }
+            };
+            input.click();
+            break;
+          }
+          case "bkver":
+            backupStore("readonly", (s) => s.get(id)).then((text) => restoreFrom(JSON.parse(text)));
             break;
           case "expn":
             downloadFile(
@@ -7233,8 +7425,10 @@
           }
           case "clear":
             if (confirm("Delete all pages, notes and settings on this device?")) {
+              backupReady = false;
               localStorage.removeItem(STORAGE_KEY);
-              location.reload();
+              localStorage.removeItem(STORAGE_KEY + ".damaged");
+              backupStore("readwrite", (s) => s.clear()).finally(() => location.reload());
             }
             break;
         }
@@ -7593,7 +7787,7 @@
       setInterval(checkReminders, 15000);
       document.addEventListener("visibilitychange", checkReminders);
       setTimeout(checkReminders, 600);
-      /* ===== BooknQuill Share — 6-digit codes, end-to-end encrypted ===== */
+      /* ===== BooknQuill Share — codes, end-to-end encrypted ===== */
       if (!state.share || !Array.isArray(state.share.out))
         state.share = {
           out: [],
@@ -7601,13 +7795,15 @@
       const SHARE_PBKDF2_ITERATIONS = 250000,
         SHARE_KEY_PREFIX = "booknquill-share-v1:";
       let shareTab = "out",
+        shareEdit = "", // code being changed, if any
         shareScope = "all",
         shareSelection = new Set(),
         shareBusy = 0,
         shareReceived = null,
         shareError = "",
         shareCodeInput = "";
-      const isValidShareCode = (c) => /^\d{6}$/.test(c);
+      const isValidShareCode = (c) => /^(\d{6}|[2-9A-HJKMNP-Z]{12})$/.test(c);
+      const formatCode = (c) => (c.length === 6 ? c.slice(0, 3) + " " + c.slice(3) : c.match(/.{1,4}/g).join("-"));
       const bytesToBase64 = (buf) => {
         const u = new Uint8Array(buf);
         let s = "";
@@ -7690,7 +7886,7 @@
             (shareOpenKeyCache[kk] = await deriveShareKey(
               code,
               base64ToBytes(env.salt),
-              env.it || SHARE_PBKDF2_ITERATIONS,
+              Math.min(env.it || SHARE_PBKDF2_ITERATIONS, 1000000),
             )),
           pt = await crypto.subtle.decrypt(
             {
@@ -7709,7 +7905,7 @@
           label: "Relay A",
           cap: 2000000,
           put: async (env, code) => {
-            const r = await fetch("https://textdb.dev/api/data/bnq-share-" + code, {
+            const r = await fetch("https://textdb.dev/api/data/bnq-share-" + (await relayId(code)), {
               method: "POST",
               body: new Blob([JSON.stringify(env)], {
                 type: "text/plain",
@@ -7719,7 +7915,7 @@
           },
           get: async (code) => {
             try {
-              const r = await fetch("https://textdb.dev/api/data/bnq-share-" + code, {
+              const r = await fetch("https://textdb.dev/api/data/bnq-share-" + (await relayId(code)), {
                 cache: "no-store",
               });
               if (!r.ok) return null;
@@ -7732,7 +7928,7 @@
           },
           del: async (code) => {
             try {
-              await fetch("https://textdb.dev/api/data/bnq-share-" + code, {
+              await fetch("https://textdb.dev/api/data/bnq-share-" + (await relayId(code)), {
                 method: "POST",
                 body: new Blob(
                   [
@@ -7759,7 +7955,7 @@
             for (let i = 0; i < t.length; i += 3200) parts.push(t.slice(i, i + 3200));
             if (parts.length > 8) throw new Error("too large for Relay B");
             for (let i = 0; i < parts.length; i++) {
-              const r = await fetch("https://ntfy.sh/bnq-share-" + code, {
+              const r = await fetch("https://ntfy.sh/bnq-share-" + (await relayId(code)), {
                 method: "PUT",
                 body: new Blob(["bnq1c|" + i + "/" + parts.length + "|" + parts[i]], {
                   type: "text/plain",
@@ -7771,7 +7967,7 @@
           },
           get: async (code) => {
             try {
-              const r = await fetch("https://ntfy.sh/bnq-share-" + code + "/json?poll=1", {
+              const r = await fetch("https://ntfy.sh/bnq-share-" + (await relayId(code)) + "/json?poll=1", {
                 cache: "no-store",
               });
               if (!r.ok) return null;
@@ -7830,7 +8026,7 @@
           },
           del: async (code) => {
             try {
-              await fetch("https://ntfy.sh/bnq-share-" + code, {
+              await fetch("https://ntfy.sh/bnq-share-" + (await relayId(code)), {
                 method: "PUT",
                 body: "bnq0|stopped",
               });
@@ -7838,15 +8034,16 @@
           },
         },
       ];
-      /** Make a random 6-digit share code. */
-      const generateShareCode = () => {
-        for (;;) {
-          const a = new Uint32Array(1);
-          crypto.getRandomValues(a);
-          const c = String(100000 + (a[0] % 900000));
-          if (!state.share.out.some((e) => e.code === c)) return c;
-        }
-      };
+      /** Make a random 12-character share code (too many possibilities to guess). */
+      const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+      const generateShareCode = () =>
+        Array.from(crypto.getRandomValues(new Uint32Array(12)), (n) => CODE_CHARS[n % CODE_CHARS.length]).join("");
+      /** Name used on the relay. For long codes it is a hash, so the relay never learns the code. */
+      async function relayId(code) {
+        if (code.length === 6) return code; // codes made before long codes
+        const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("bnq-id:" + code));
+        return Array.from(new Uint8Array(h).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+      }
       /** Collect the chosen pages and notes into the object that gets encrypted. */
       function buildSharePayload(pgIds, ntIds, kind) {
         const P = state.pages
@@ -8016,14 +8213,25 @@
           n,
         };
       };
+      /** Does this code already carry exactly these items? */
+      function sameShare(e, kind, ids) {
+        if (kind === "all" || e.kind === "all") return kind === e.kind;
+        const key = (x) => [...x.p, ...x.n].sort().join();
+        return key(e.ids) === key(ids);
+      }
       function sharePaneHtml() {
         if (shareTab === "in") return joinPaneHtml();
+        const editing = state.share.out.find((x) => x.code === shareEdit);
         const cnt = (e) =>
-          e.kind === "all" ? "Whole workspace" : e.kind === "page" ? "One page" : "Chosen items";
+          e.kind === "all"
+            ? "Whole workspace"
+            : e.kind === "page"
+              ? getPage(e.ids.p[0])?.title || "One page"
+              : `${e.ids.p.length} pages, ${e.ids.n.length} notes`;
         const codes = state.share.out
           .map(
             (e) =>
-              `<div class="shc"><div><b>${e.code.slice(0, 3)} ${e.code.slice(3)}</b><small>${cnt(e)} · ${e.size < 1024 ? "<1" : (e.size / 1024).toFixed(0)} KB${e.backend === "ntfy" ? " · expires in ~12 h" : ""}<span data-lv="${e.code}"></span></small></div><span><button class="btn" data-a="shcp" data-code="${e.code}">Copy</button><button class="btn" data-a="shup" data-code="${e.code}">Update</button><button class="btn r" data-a="shstop" data-code="${e.code}">Stop</button></span></div>`,
+              `<div class="shc"><div><b>${formatCode(e.code)}</b><small>${escapeHtml(cnt(e))} · ${e.size < 1024 ? "<1" : (e.size / 1024).toFixed(0)} KB${e.backend === "ntfy" ? " · expires in ~12 h" : ""}${e.code.length === 6 ? " · short code, easy to guess" : ""}<span data-lv="${e.code}"></span></small></div><span><button class="btn" data-a="shcp" data-code="${e.code}">Copy</button>${state.share.live === 0 ? `<button class="btn" data-a="shup" data-code="${e.code}">Update</button>` : ""}<button class="btn" data-a="shedit" data-code="${e.code}">Edit</button><button class="btn r" data-a="shstop" data-code="${e.code}">Stop</button></span></div>`,
           )
           .join("");
         const its = [];
@@ -8039,11 +8247,12 @@
           )
           .join("");
         return (
-          `<p class="shn">Encrypted with a 6-digit code. Nothing leaves this device until you create one.</p><div class="shlv"><span>Live updates · every second</span><button class="shw${state.share.live === 0 ? "" : " on"}" data-a="shlive" aria-label="Live updates" aria-pressed="${state.share.live === 0 ? "false" : "true"}"></button></div><div class="shs"><button class="${shareScope === "all" ? "on" : ""}" data-a="shsc" data-v="all">Everything</button><button class="${shareScope === "sel" ? "on" : ""}" data-a="shsc" data-v="sel">Choose</button></div>` +
+          `<p class="shn">${editing ? "Pick what code " + editing.code + " should carry. The code stays the same." : "Encrypted with a code. Nothing leaves this device until you create one."}</p><div class="shlv"><span>Live updates · every second</span><button class="shw${state.share.live === 0 ? "" : " on"}" data-a="shlive" aria-label="Live updates" aria-pressed="${state.share.live === 0 ? "false" : "true"}"></button></div><div class="shs"><button class="${shareScope === "all" ? "on" : ""}" data-a="shsc" data-v="all">Everything</button><button class="${shareScope === "sel" ? "on" : ""}" data-a="shsc" data-v="sel">Choose</button></div>` +
           (shareScope === "sel"
             ? `<div class="shl">${rows || "<small>Nothing to share yet.</small>"}</div>`
             : "") +
-          `<button class="btn k shg" data-a="shpub">${shareBusy ? "Encrypting…" : "Create code"}</button>` +
+          `<button class="btn k shg" data-a="shpub">${shareBusy ? "Encrypting…" : editing ? "Update code " + editing.code : "Create code"}</button>` +
+          (editing ? '<button class="btn shg" data-a="shcancel" style="margin-top:6px">Cancel</button>' : "") +
           (codes ? `<div class="shcs">${codes}</div>` : "")
         );
       }
@@ -8052,7 +8261,7 @@
         const fl = (state.share.fol || [])
           .map(
             (f) =>
-              `<div class="shc"><div><b>${f.code.slice(0, 3)} ${f.code.slice(3)}</b><small>${escapeHtml(f.name || "Workspace")} · <span data-fl="${f.code}"></span></small></div><span><button class="btn r" data-a="shunf" data-code="${f.code}">Stop</button></span></div>`,
+              `<div class="shc"><div><b>${formatCode(f.code)}</b><small>${escapeHtml(f.name || "Workspace")} · <span data-fl="${f.code}"></span></small></div><span><button class="btn r" data-a="shunf" data-code="${f.code}">Stop</button></span></div>`,
           )
           .join("");
         if (shareBusy) st = '<p class="shn">Fetching and decrypting…</p>';
@@ -8064,7 +8273,7 @@
             nn = (d.notes || []).length;
           st = `<div class="shc col"><div><b class="nm">${escapeHtml(d.name || "Workspace")}</b><small>${np} page${np === 1 ? "" : "s"} · ${nn} note${nn === 1 ? "" : "s"}</small></div><span><button class="btn k" data-a="shimp">Import all</button>${np ? '<button class="btn" data-a="shimp" data-v="pages">Pages only</button>' : ""}${nn ? '<button class="btn" data-a="shimp" data-v="notes">Notes only</button>' : ""}<button class="btn" data-a="shfol">Keep updating</button></span></div>`;
         }
-        return `<p class="shn">Enter a 6-digit code to import a copy of what someone shared.</p><div class="shj"><input id="shc" class="in" maxlength="6" inputmode="numeric" autocomplete="off" placeholder="••••••" value="${escapeHtml(shareCodeInput)}"><button class="btn k" data-a="shfetch">Fetch</button></div>${st}${fl ? '<div class="shcs">' + fl + "</div>" : ""}`;
+        return `<p class="shn">Enter a code to import a copy of what someone shared.</p><div class="shj"><input id="shc" class="in" maxlength="14" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX" value="${escapeHtml(shareCodeInput)}"><button class="btn k" data-a="shfetch">Fetch</button></div>${st}${fl ? '<div class="shcs">' + fl + "</div>" : ""}`;
       }
       function renderSharePane() {
         const el = qs("#shb");
@@ -8091,6 +8300,7 @@
         const d = t.dataset;
         switch (d.a) {
           case "share":
+            shareEdit = "";
             openShareDialog("out");
             break;
           case "shtab":
@@ -8100,6 +8310,21 @@
             shareScope = d.v;
             renderSharePane();
             break;
+          case "shedit": {
+            const en = state.share.out.find((x) => x.code === d.code);
+            if (!en) break;
+            shareEdit = en.code;
+            shareScope = en.kind === "all" ? "all" : "sel";
+            shareSelection = new Set(
+              en.kind === "all" ? [] : [...en.ids.p.map((i) => "p:" + i), ...en.ids.n.map((i) => "n:" + i)],
+            );
+            renderSharePane();
+            break;
+          }
+          case "shcancel":
+            shareEdit = "";
+            renderSharePane();
+            break;
           case "shpub": {
             if (shareBusy) return;
             const ids = idsForShareScope();
@@ -8107,13 +8332,21 @@
               toast("Nothing chosen to share.");
               return;
             }
+            const kind = shareScope === "all" ? "all" : "sel";
+            // Reuse a code: the one being edited, or one that already carries exactly this
+            const en = state.share.out.find((x) => (shareEdit ? x.code === shareEdit : sameShare(x, kind, ids)));
             shareBusy = 1;
             t.textContent = "Encrypting…";
             try {
-              const code = await publishShare(ids.p, ids.n, shareScope === "all" ? "all" : "sel");
+              const code = await publishShare(ids.p, ids.n, kind, en);
+              if (en) {
+                Object.assign(en, { kind, ids, sig: undefined });
+                saveState();
+              }
               shareBusy = 0;
+              shareEdit = "";
               openShareDialog("out");
-              toast("Sharing live — your code is " + code);
+              toast(en ? "Updated — same code " + code : "Sharing live — your code is " + code);
             } catch (err) {
               shareBusy = 0;
               openShareDialog("out");
@@ -8160,6 +8393,7 @@
             const r = SHARE_RELAYS.find((x) => x.k === en.backend);
             if (r && r.del) await r.del(en.code);
             state.share.out.splice(i, 1);
+            if (shareEdit === d.code) shareEdit = "";
             saveState();
             openShareDialog("out");
             toast("Share stopped. Code " + d.code + " no longer works.");
@@ -8168,7 +8402,7 @@
           case "shfetch": {
             const v = (qs("#shc") || {}).value || "";
             if (!isValidShareCode(v)) {
-              toast("Enter the 6-digit code (digits only).");
+              toast("Enter the full share code.");
               return;
             }
             shareBusy = 1;
@@ -8281,8 +8515,11 @@
             if (!getPage(id)) break;
             t.title = "Sharing…";
             try {
-              const code = await publishShare([id], [], "page");
-              toast("Sharing this page — code " + code);
+              const en = state.share.out.find((x) => sameShare(x, "page", { p: [id], n: [] }));
+              const code = await publishShare([id], [], "page", en);
+              if (en) en.sig = undefined;
+              shareEdit = "";
+              toast((en ? "Page updated — same code " : "Sharing this page — code ") + code);
               openShareDialog("out");
             } catch (err) {
               toast("Publish failed: " + err.message);
@@ -8300,7 +8537,7 @@
       });
       document.addEventListener("input", (e) => {
         if (e.target.id === "shc") {
-          const v = e.target.value.replace(/\D/g, "").slice(0, 6);
+          const v = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 12);
           e.target.value = v;
           shareCodeInput = v;
         }
@@ -8350,6 +8587,15 @@
               c: b.c ? 1 : 0,
             }));
           let np = state.pages.find((x) => x.id === id);
+          if (np && np.mir && np.ed !== np.mir)
+            state.pages.push({
+              ...np,
+              id: makeId(),
+              lv: undefined,
+              mir: undefined,
+              title: np.title + " (my copy)",
+              blocks: np.blocks.map((b) => ({ ...b, id: makeId() })),
+            });
           if (!np) {
             np = {
               id,
@@ -8362,7 +8608,7 @@
           np.title = String(p.title || "").slice(0, 300);
           np.icon = p.icon || "📄";
           np.del = 0;
-          np.ed = Date.now();
+          np.ed = np.mir = Date.now();
           np.blocks = bl.length ? bl : [newBlock()];
           if (p.fav && !state.fav.includes(id)) state.fav.push(id);
         });
@@ -8520,6 +8766,14 @@
         }
       });
       render();
+      window.addEventListener("storage", (e) => {
+        if (e.key === STORAGE_KEY + ".tab" && !ownsData()) showStaleTab();
+      });
+      const flushBackup = () => backupTimer && writeBackup();
+      window.addEventListener("pagehide", flushBackup);
+      document.addEventListener("visibilitychange", () => document.hidden && flushBackup());
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      recoverSave();
     </script>
   </body>
 </html>
