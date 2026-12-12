@@ -3682,6 +3682,17 @@
       .shj .in {
         letter-spacing: 0.12em;
       }
+      .rmg { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+      .rmc { padding: 18px; display: grid; gap: 10px; }
+      .rmc p { margin: 0; color: var(--mu); font-size: 12.5px; }
+      .rmc .in { margin: 0; }
+      .rmcode { font: 600 20px "JetBrains Mono", monospace; }
+      .rmb { display: flex; flex-wrap: wrap; gap: 8px; }
+      .rmb .in { flex: 1; width: auto; min-width: 0; }
+      .rmchat { display: flex; flex-direction: column; gap: 8px; height: 320px; overflow: auto; }
+      .rmc .rmchat p { max-width: 85%; padding: 6px 10px; border-radius: 10px; background: var(--hv); color: var(--tx); font-size: 13.5px; overflow-wrap: anywhere; }
+      .rmc .rmchat p.me { align-self: flex-end; background: var(--pu); color: var(--put); }
+      .rmchat small { display: block; opacity: 0.7; font-size: 10.5px; }
     </style>
   </head>
   <body>
@@ -4570,7 +4581,9 @@
                     ? insights()
                     : currentView.v === "trash"
                       ? trash()
-                      : currentView.v === "drive"
+                      : currentView.v === "room"
+                        ? roomView()
+                        : currentView.v === "drive"
                         ? driveView()
                         : currentView.v === "file"
                           ? fileViewerShell()
@@ -4586,6 +4599,7 @@
         if (tb) tb.innerHTML = fileTabsHtml();
         if (currentView.v === "file") renderFileViewer();
         if (currentView.v === "drive") driveFill();
+        if (currentView.v === "room") roomRefresh();
         decoratePageHeader();
         updateClock();
       }
@@ -4598,7 +4612,7 @@
           nv = (v, i, l, b) =>
             `<button class="nv ${currentView.v === v || (v === "pages" && currentView.v === "page") ? "on" : ""}" data-a="go" data-v="${v}">${icon(i)}${l}${b ? `<span class="nw">${b}</span>` : ""}</button>`;
         qs("#app").innerHTML =
-          `<header class="top"><button class="ib" data-a="tog" aria-label="Toggle sidebar">${icon("panel")}</button><div class="crumb">${crumbHTML()}</div><span class="sp"></span><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></header><div class="bd"><aside class="sb"><div class="nws"><button class="tlogo" data-a="go" data-v="home" aria-label="BooknQuill home"><span class="lgm"><img src="${LOGO_DATA_URI}" alt=""></span><span class="wm">Book<i>n</i>Quill</span></button><span class="nwi"><button class="ib" data-a="tog" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("panel")}</button></span></div><div class="wsp"><span class="wsn">Workspace<b>${escapeHtml(state.p.name || "My workspace")}</b></span><span class="nwi"><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></span></div><div class="hrl"></div><div class="sl">Workspace</div>${nv("home", "home", "Home")}${nv("pages", "pages", "Pages", state.pages.filter((p) => !p.del).length || "")}${nv("notes", "notes", "Notes", state.notes.length || "")}${nv("todos", "todo", "To-dos", od || "")}${nv("drive", "drive", "Drive")}<button class="nv" data-a="share" title="Share or join with a code">${icon("share")}Share</button>${nv("insights", "insights", "Insights")}${sidebarPagesHtml()}<span class="gap"></span><div class="sbb tls"><button class="nv" data-a="search">${icon("search")}Search</button>${nv("trash", "trash", "Trash")}<button class="nv" data-a="bell">${icon("bell")}Reminders</button><button class="nv" data-a="expall">${icon("download")}Export all</button><button class="nv" data-a="set" data-t="shortcuts">${icon("keyboard")}Shortcuts</button><button class="nv" data-a="set">${icon("gear")}Settings</button><button class="nv" data-a="help">${icon("help")}Help</button></div><div class="sbn"><i>${icon("lock", 14)}</i><b>Private, on this device</b>Saved in this browser. Nothing is uploaded unless you create a share code — and even then only encrypted data.</div><div class="tzr"><span>Timezone</span><span>${Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div><button class="sbg" data-a="np">New page</button></aside><div class="pw"><div id="tabs"></div><main class="pn" id="pn"></main></div></div><div class="scrim" data-a="tog"></div>`;
+          `<header class="top"><button class="ib" data-a="tog" aria-label="Toggle sidebar">${icon("panel")}</button><div class="crumb">${crumbHTML()}</div><span class="sp"></span><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></header><div class="bd"><aside class="sb"><div class="nws"><button class="tlogo" data-a="go" data-v="home" aria-label="BooknQuill home"><span class="lgm"><img src="${LOGO_DATA_URI}" alt=""></span><span class="wm">Book<i>n</i>Quill</span></button><span class="nwi"><button class="ib" data-a="tog" aria-label="Collapse sidebar" title="Collapse sidebar">${icon("panel")}</button></span></div><div class="wsp"><span class="wsn">Workspace<b>${escapeHtml(state.p.name || "My workspace")}</b></span><span class="nwi"><button class="ib" data-a="theme" aria-label="Toggle theme">${icon(state.set.theme === "dark" ? "sun" : "moon")}</button><button class="ib" data-a="bell" aria-label="Notifications">${icon("bell")}</button></span></div><div class="hrl"></div><div class="sl">Workspace</div>${nv("home", "home", "Home")}${nv("pages", "pages", "Pages", state.pages.filter((p) => !p.del).length || "")}${nv("notes", "notes", "Notes", state.notes.length || "")}${nv("todos", "todo", "To-dos", od || "")}${nv("drive", "drive", "Drive")}<button class="nv" data-a="share" title="Share or join with a code">${icon("share")}Share</button>${nv("room", "user", "Live share")}${nv("insights", "insights", "Insights")}${sidebarPagesHtml()}<span class="gap"></span><div class="sbb tls"><button class="nv" data-a="search">${icon("search")}Search</button>${nv("trash", "trash", "Trash")}<button class="nv" data-a="bell">${icon("bell")}Reminders</button><button class="nv" data-a="expall">${icon("download")}Export all</button><button class="nv" data-a="set" data-t="shortcuts">${icon("keyboard")}Shortcuts</button><button class="nv" data-a="set">${icon("gear")}Settings</button><button class="nv" data-a="help">${icon("help")}Help</button></div><div class="sbn"><i>${icon("lock", 14)}</i><b>Private, on this device</b>Saved in this browser. Nothing is uploaded unless you create a share code — and even then only encrypted data.</div><div class="tzr"><span>Timezone</span><span>${Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div><button class="sbg" data-a="np">New page</button></aside><div class="pw"><div id="tabs"></div><main class="pn" id="pn"></main></div></div><div class="scrim" data-a="tog"></div>`;
         renderMainView();
       }
       /* export */
@@ -5909,6 +5923,7 @@
         insights: "Insights",
         trash: "Trash",
         drive: "Drive",
+        room: "Live share",
       };
       function fileTabsHtml() {
         if (!openFileTabs.length) return "";
@@ -7445,6 +7460,7 @@
             trash: "trash",
             drive: "drive",
             file: "drive",
+            room: "user",
           },
           p = currentView.v === "page" && currentView.id && getPage(currentView.id),
           f = currentView.v === "file" && openFileTabs[currentView.fi];
@@ -7574,6 +7590,7 @@
       }
       /* ===== Creator-style page header ===== */
       const PAGE_HEADERS = {
+        room: ["Together", "Password-protected sharing with chat."],
         home: ["Private workspace"],
         pages: ["Library", "Every page you have written, newest first."],
         notes: ["Quick capture", "Short notes, saved the moment you write them."],
@@ -8765,6 +8782,434 @@
           openExportDialog(document.body);
         }
       });
+      /* ===== Live share: owner checks the password, sends changes one way, and chats ===== */
+      const ROOM_URL = "https://textdb.dev/api/data/bnq-r-",
+        ROOM_TRIES = 5,
+        ROOM_WINDOW = 72e5,
+        utf = new TextEncoder(),
+        SIG = { name: "ECDSA", hash: "SHA-256" };
+      const room = () => state.room || (state.room = {});
+      const roomPut = async (key, obj) => {
+        const r = await fetch(ROOM_URL + key, { method: "POST", body: new Blob([JSON.stringify(obj)], { type: "text/plain" }) });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+      };
+      const roomGet = async (key) => {
+        try {
+          const r = await fetch(ROOM_URL + key, { cache: "no-store" });
+          return JSON.parse(await r.text());
+        } catch (e) {
+          return null;
+        }
+      };
+      const curve = (name) => ({ name, namedCurve: "P-256" });
+      const rawPub = async (k) => bytesToBase64(await crypto.subtle.exportKey("raw", k));
+      const readPub = (b64, name) =>
+        crypto.subtle.importKey("raw", base64ToBytes(b64), curve(name), true, name === "ECDSA" ? ["verify"] : []);
+      const readPriv = (jwk, name) =>
+        crypto.subtle.importKey("jwk", jwk, curve(name), false, name === "ECDSA" ? ["sign"] : ["deriveKey"]);
+      const aesKey = (b64) => crypto.subtle.importKey("raw", base64ToBytes(b64), "AES-GCM", false, ["encrypt", "decrypt"]);
+      /** A key only these two devices can work out. */
+      const pairKey = async (jwk, pub) =>
+        crypto.subtle.deriveKey(
+          { name: "ECDH", public: await readPub(pub, "ECDH") },
+          await readPriv(jwk, "ECDH"),
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["encrypt", "decrypt"],
+        );
+      const newRoomKey = () => bytesToBase64(crypto.getRandomValues(new Uint8Array(32)));
+      async function seal(key, obj) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, utf.encode(JSON.stringify(obj)));
+        return { iv: bytesToBase64(iv), ct: bytesToBase64(ct) };
+      }
+      const unseal = async (key, box) =>
+        JSON.parse(
+          new TextDecoder().decode(
+            await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(box.iv) }, key, base64ToBytes(box.ct)),
+          ),
+        );
+      /** Only the owner can sign, so nobody else can fake an update. */
+      async function signed(obj) {
+        const body = JSON.stringify(obj);
+        const key = await readPriv(room().host.signKey, "ECDSA");
+        return { body, sig: bytesToBase64(await crypto.subtle.sign(SIG, key, utf.encode(body))) };
+      }
+      async function verified(msg, pub, type, code) {
+        try {
+          const key = await readPub(pub, "ECDSA");
+          if (!(await crypto.subtle.verify(SIG, key, base64ToBytes(msg.sig), utf.encode(msg.body)))) return null;
+          const out = JSON.parse(msg.body);
+          return out.t === type && out.room === code ? out : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      /** The code is a fingerprint of the owner's keys, so an impostor can't take their place. */
+      async function roomCode(a, b) {
+        const h = new Uint8Array(await crypto.subtle.digest("SHA-256", utf.encode(a + "|" + b)));
+        return Array.from(h.slice(0, 16), (n) => CODE_CHARS[n % CODE_CHARS.length]).join("");
+      }
+      async function passHash(password, salt) {
+        const km = await crypto.subtle.importKey("raw", utf.encode(password), "PBKDF2", false, ["deriveBits"]);
+        const params = { name: "PBKDF2", salt: base64ToBytes(salt), iterations: 250000, hash: "SHA-256" };
+        return bytesToBase64(await crypto.subtle.deriveBits(params, km, 256));
+      }
+      function deviceName() {
+        const u = navigator.userAgent;
+        const os = /Android/.test(u) ? "Android" : /iPhone|iPad/.test(u) ? "iPhone/iPad" : /Windows/.test(u) ? "Windows" : /Mac/.test(u) ? "Mac" : "Linux";
+        return (/Edg\//.test(u) ? "Edge" : /Firefox/.test(u) ? "Firefox" : /Chrome/.test(u) ? "Chrome" : "Safari") + " on " + os;
+      }
+      function addChat(list, m) {
+        if (list.some((x) => x.id === m.id)) return false;
+        list.push(m);
+        list.sort((a, b) => a.at - b.at);
+        if (list.length > 60) list.splice(0, list.length - 60);
+        return true;
+      }
+      const chatToast = (m) => currentView.v !== "room" && toast(m.from + ": " + m.text);
+
+      /* --- owner --- */
+      let hostSig = "",
+        hostSnap = 0,
+        hostOut = "",
+        hostAt = 0,
+        roomDirty = false,
+        sendFailed = false;
+      async function startRoom(name, password) {
+        const sign = await crypto.subtle.generateKey(curve("ECDSA"), true, ["sign", "verify"]),
+          dh = await crypto.subtle.generateKey(curve("ECDH"), true, ["deriveKey"]),
+          signPub = await rawPub(sign.publicKey),
+          dhPub = await rawPub(dh.publicKey),
+          salt = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
+        room().host = {
+          code: await roomCode(signPub, dhPub),
+          name,
+          signPub,
+          dhPub,
+          signKey: await crypto.subtle.exportKey("jwk", sign.privateKey),
+          dhKey: await crypto.subtle.exportKey("jwk", dh.privateKey),
+          key: newRoomKey(),
+          salt,
+          hash: await passHash(password, salt),
+          devices: [],
+          fails: [],
+          seen: [],
+          chat: [],
+        };
+        saveState();
+      }
+      async function answerJoin(h) {
+        const q = await roomGet(h.code + "-j");
+        if (!q || !/^[\w-]{8,40}$/.test(q.id) || h.seen.includes(q.rid)) return;
+        let ask;
+        try {
+          ask = await unseal(await pairKey(h.dhKey, q.pub), q.box);
+        } catch (e) {
+          return;
+        }
+        if (ask.rid !== q.rid) return;
+        h.seen = [...h.seen.slice(-50), q.rid];
+        const now = Date.now(),
+          name = String(ask.name).slice(0, 40);
+        // 5 wrong tries per 2 hours, shared by everyone, so a new device can't reset it
+        h.fails = h.fails.filter((t) => now - t < ROOM_WINDOW);
+        const blocked = h.fails.length >= ROOM_TRIES;
+        let ok = false;
+        if (h.fails.length < ROOM_TRIES) {
+          ok = (await passHash(String(ask.password), h.salt)) === h.hash;
+          if (ok) {
+            h.devices = h.devices.filter((d) => d.id !== q.id);
+            h.devices.push({ id: q.id, pub: q.pub, name, seen: now });
+          } else h.fails.push(now);
+        }
+        toast(
+          ok ? name + " joined your workspace" : blocked ? "Blocked " + name + " (too many wrong tries)" : "Wrong password from " + name,
+        );
+        saveState();
+        const until = h.fails.length >= ROOM_TRIES ? h.fails[0] + ROOM_WINDOW : 0;
+        await roomPut(
+          h.code + "-res-" + q.id,
+          await signed({ t: "res", room: h.code, rid: q.rid, at: now, ok, left: ROOM_TRIES - h.fails.length, until }),
+        );
+      }
+      async function hostTick() {
+        const h = room().host;
+        if (!h) return;
+        const key = await aesKey(h.key);
+        const data = buildSharePayload(
+          state.pages.filter((p) => !p.del && !p.lv).map((p) => p.id),
+          state.notes.filter((n) => !n.lv).map((n) => n.id),
+          "all",
+        );
+        data.ts = 0;
+        const sig = h.key + JSON.stringify(data);
+        if (sig !== hostSig) {
+          const snap = Date.now();
+          try {
+            await roomPut(h.code + "-w", await signed({ t: "w", room: h.code, snap, box: await seal(key, data) }));
+            hostSig = sig;
+            hostSnap = snap;
+            sendFailed = false;
+          } catch (e) {
+            if (!sendFailed) toast("Couldn’t send your workspace. Check the internet; the limit is about 2 MB.");
+            sendFailed = true;
+          }
+        }
+        await answerJoin(h);
+        let changed = false;
+        const wrap = {};
+        for (const d of h.devices) {
+          if (d.wrapFor !== h.key) {
+            d.wrap = await seal(await pairKey(h.dhKey, d.pub), h.key);
+            d.wrapFor = h.key;
+          }
+          wrap[d.id] = d.wrap;
+          let msg;
+          try {
+            msg = await unseal(key, await roomGet(h.code + "-d-" + d.id));
+          } catch (e) {
+            continue;
+          }
+          if (msg.at !== d.at) {
+            d.at = msg.at;
+            d.seen = Date.now();
+          }
+          (msg.chat || []).forEach((m) => {
+            const item = { id: String(m.id), dev: d.id, from: d.name, text: String(m.text).slice(0, 500), at: +m.at || 0 };
+            if (addChat(h.chat, item)) {
+              changed = true;
+              chatToast(item);
+            }
+          });
+        }
+        if (changed) saveState();
+        const out = JSON.stringify([hostSnap, h.key, h.devices.map((d) => d.id), h.chat.map((m) => m.id)]);
+        if (out !== hostOut || Date.now() - hostAt > 5000) {
+          await roomPut(h.code + "-hello", { s: h.signPub, d: h.dhPub });
+          await roomPut(
+            h.code + "-v",
+            await signed({ t: "v", room: h.code, ver: Date.now(), owner: h.name, snap: hostSnap, wrap, chat: await seal(key, h.chat) }),
+          );
+          hostOut = out;
+          hostAt = Date.now();
+        }
+        roomRefresh();
+      }
+
+      /* --- second person --- */
+      let guestSent = "",
+        guestAt = 0;
+      async function joinRoom(code, name, password) {
+        const hello = await roomGet(code + "-hello");
+        if (!hello || (await roomCode(hello.s, hello.d)) !== code)
+          throw new Error("No workspace found. Check the code, and the owner must have BooknQuill open.");
+        const pair = await crypto.subtle.generateKey(curve("ECDH"), true, ["deriveKey"]),
+          pub = await rawPub(pair.publicKey),
+          dhKey = await crypto.subtle.exportKey("jwk", pair.privateKey),
+          id = makeId() + makeId(),
+          rid = makeId() + makeId();
+        await roomPut(code + "-j", { id, pub, rid, box: await seal(await pairKey(dhKey, hello.d), { rid, password, name }) });
+        for (let i = 0; i < 30; i++) {
+          await new Promise((ok) => setTimeout(ok, 700));
+          const res = await verified(await roomGet(code + "-res-" + id), hello.s, "res", code);
+          if (!res || res.rid !== rid) continue;
+          if (!res.ok)
+            throw new Error(
+              res.until
+                ? "Too many wrong tries. Try again at " + new Date(res.until).toLocaleTimeString() + "."
+                : "Wrong password. " + res.left + (res.left === 1 ? " try left." : " tries left."),
+            );
+          room().guest = { code, name, id, ownerSign: hello.s, ownerDh: hello.d, dhKey, snap: 0, ver: res.at, chat: [], mine: [] };
+          saveState();
+          return;
+        }
+        throw new Error("The owner didn’t answer. Ask them to open BooknQuill, then try again.");
+      }
+      async function guestTick() {
+        const g = room().guest;
+        if (!g || g.ended) return;
+        const v = await verified(await roomGet(g.code + "-v"), g.ownerSign, "v", g.code);
+        if (v && v.ver > g.ver) {
+          const box = v.wrap && v.wrap[g.id];
+          if (v.off || !box) {
+            g.ended = v.off ? "The owner stopped sharing." : "The owner removed this device.";
+            saveState();
+            return roomRefresh();
+          }
+          g.k = await unseal(await pairKey(g.dhKey, g.ownerDh), box);
+          const key = await aesKey(g.k);
+          g.owner = v.owner;
+          g.heard = Date.now();
+          if (v.snap !== g.snap) {
+            const w = await verified(await roomGet(g.code + "-w"), g.ownerSign, "w", g.code);
+            if (w) {
+              mirrorSharedData(await unseal(key, w.box), g.code);
+              g.snap = w.snap;
+              roomDirty = true;
+              saveState();
+            }
+          }
+          const chat = await unseal(key, v.chat);
+          if (g.loaded)
+            chat.filter((m) => m.dev !== g.id && !g.chat.some((x) => x.id === m.id)).forEach(chatToast);
+          g.mine.forEach((m) => addChat(chat, { ...m, dev: g.id, from: g.name }));
+          g.chat = chat;
+          g.loaded = true;
+          g.ver = v.ver;
+        }
+        const mine = JSON.stringify(g.mine);
+        if (g.k && (mine !== guestSent || Date.now() - guestAt > 5000)) {
+          await roomPut(g.code + "-d-" + g.id, await seal(await aesKey(g.k), { at: Date.now(), chat: g.mine }));
+          guestSent = mine;
+          guestAt = Date.now();
+        }
+        roomRefresh();
+      }
+
+      /* --- screen --- */
+      function roomView() {
+        const { host: h, guest: g } = room(),
+          head = '<div class="ph"><h1>Live share</h1></div><div class="rmg"><div class="cd rmc">';
+        if (!h && !g)
+          return (
+            head +
+            '<b>Share my workspace</b><p>People need your code and password. Your changes reach them in a second or two.</p><input id="rmHn" class="in" maxlength="40" placeholder="Your name" value="' +
+            escapeHtml(state.p.name || "") +
+            '"><input id="rmHp" class="in" type="password" placeholder="Set a password (8+ characters)" autocomplete="new-password"><button class="btn k" data-a="rmstart">Start sharing</button></div>' +
+            '<div class="cd rmc"><b>Join a workspace</b><p>5 wrong password tries are allowed every 2 hours.</p><input id="rmJc" class="in" maxlength="19" placeholder="Code" autocomplete="off"><input id="rmJp" class="in" type="password" placeholder="Password"><input id="rmJn" class="in" maxlength="40" aria-label="Device name" value="' +
+            escapeHtml(deviceName()) +
+            '"><button class="btn k" data-a="rmjoin">Join</button></div></div>'
+          );
+        const side = h
+          ? '<b>Your code</b><div class="rmcode">' +
+            formatCode(h.code) +
+            '</div><div class="rmb"><button class="btn" data-a="rmcopy">Copy</button><button class="btn" data-a="rmpass">Change password</button><button class="btn r" data-a="rmstop">Stop sharing</button></div><p>Keep this tab open so people can join and get changes.</p><b>Devices</b><div id="rmDevs"></div>'
+          : '<b id="rmOwner"></b><p id="rmStat"></p><p>Their pages appear under Pages. Your edits are not sent to them.</p><div class="rmb"><button class="btn r" data-a="rmleave">Leave</button></div>';
+        return (
+          head +
+          side +
+          '</div><div class="cd rmc"><b>Chat</b><div id="rmChat" class="rmchat"></div><div class="rmb"><input id="rmMsg" class="in" maxlength="500" placeholder="Message…" autocomplete="off"><button class="btn k" data-a="rmsend">Send</button></div></div></div>'
+        );
+      }
+      function roomRefresh() {
+        const { host: h, guest: g } = room(),
+          box = qs("#rmChat");
+        if (!box || !(h || g)) return;
+        const set = (el, html) => {
+          if (el && el._h !== html) {
+            el.innerHTML = html;
+            el._h = html;
+            return true;
+          }
+        };
+        const me = h ? "owner" : g.id;
+        const chat = (h || g).chat
+          .map(
+            (m) =>
+              `<p class="${m.dev === me ? "me" : ""}"><small>${escapeHtml(m.from)} · ${new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>${escapeHtml(m.text)}</p>`,
+          )
+          .join("");
+        if (set(box, chat || "<p>No messages yet.</p>")) box.scrollTop = box.scrollHeight;
+        if (h)
+          set(
+            qs("#rmDevs"),
+            h.devices
+              .map(
+                (d) =>
+                  `<div class="shc"><div><b class="nm">${escapeHtml(d.name)}</b><small>${Date.now() - d.seen < 15000 ? "Online now" : "Offline"}</small></div><span><button class="btn r" data-a="rmkick" data-id="${d.id}">Remove</button></span></div>`,
+              )
+              .join("") || "<p>No one has joined yet.</p>",
+          );
+        else {
+          qs("#rmOwner").textContent = (g.owner || "Owner") + "’s workspace";
+          qs("#rmStat").textContent =
+            g.ended || (Date.now() - g.heard < 15000 ? "Owner online. Changes arrive live." : "Waiting for the owner…");
+        }
+      }
+      function sendChat() {
+        const input = qs("#rmMsg"),
+          text = input && input.value.trim(),
+          { host: h, guest: g } = room();
+        if (!text || (g && g.ended)) return;
+        const m = { id: makeId() + makeId(), text, at: Date.now() };
+        if (h) addChat(h.chat, { ...m, dev: "owner", from: h.name });
+        else {
+          g.mine = [...g.mine.slice(-29), m];
+          addChat(g.chat, { ...m, dev: g.id, from: g.name });
+        }
+        input.value = "";
+        saveState();
+        roomRefresh();
+      }
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && e.target.id === "rmMsg") sendChat();
+      });
+      document.addEventListener("click", async (e) => {
+        const t = e.target.closest('[data-a^="rm"]');
+        if (!t) return;
+        const a = t.dataset.a,
+          { host: h, guest: g } = room(),
+          val = (id) => qs(id).value.trim();
+        if (a === "rmstart") {
+          const password = qs("#rmHp").value;
+          if (password.length < 8) return toast("Use a password with 8 or more characters.");
+          t.disabled = true;
+          await startRoom(val("#rmHn") || "Owner", password);
+          render();
+        } else if (a === "rmjoin") {
+          t.disabled = true;
+          t.textContent = "Checking with the owner…";
+          try {
+            const code = val("#rmJc").toUpperCase().replace(/[^0-9A-Z]/g, "");
+            await joinRoom(code, val("#rmJn") || deviceName(), qs("#rmJp").value);
+            render();
+            toast("Joined.");
+          } catch (x) {
+            toast(x.message);
+            t.disabled = false;
+            t.textContent = "Join";
+          }
+        } else if (a === "rmsend") sendChat();
+        else if (a === "rmcopy") navigator.clipboard.writeText(h.code).then(() => toast("Code copied"));
+        else if (a === "rmkick") {
+          // a new key means the removed device can't read anything sent from now on
+          h.devices = h.devices.filter((d) => d.id !== t.dataset.id);
+          h.key = newRoomKey();
+          saveState();
+          roomRefresh();
+        } else if (a === "rmpass") {
+          const password = prompt("New password (8 or more characters)");
+          if (password === null) return;
+          if (password.length < 8) return toast("That password is too short.");
+          h.hash = await passHash(password, h.salt);
+          saveState();
+          toast("Password changed.");
+        } else if (a === "rmstop") {
+          if (!confirm("Stop sharing? Everyone loses live access.")) return;
+          try {
+            await roomPut(h.code + "-v", await signed({ t: "v", room: h.code, ver: Date.now(), off: true }));
+          } catch (x) {}
+          delete room().host;
+          saveState();
+          render();
+        } else if (a === "rmleave") {
+          [...state.pages, ...state.notes].forEach((x) => x.lv === g.code && delete x.lv);
+          delete room().guest;
+          saveState();
+          render();
+        }
+      });
+      setInterval(() => {
+        if (!ownsData()) return;
+        runExclusive(hostTick, "rh");
+        runExclusive(guestTick, "rg");
+        const el = document.activeElement;
+        if (roomDirty && !(el && (el.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(el.tagName)))) {
+          roomDirty = false;
+          render();
+        }
+      }, 1000);
       render();
       window.addEventListener("storage", (e) => {
         if (e.key === STORAGE_KEY + ".tab" && !ownsData()) showStaleTab();
